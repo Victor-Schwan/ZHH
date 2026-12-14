@@ -1,5 +1,6 @@
 from collections.abc import Callable
-from hep_workflows.utils.preselection_analysis import get_w_pol, get_pol_key, sample_weight
+from hep_workflows.utils.preselection_analysis import get_w_beam, sample_weight
+from hep_workflows.utils.beams import suffix_lumi_ratio
 from ..processes.PolarizationCodes import PolarizationCodes
 from .DataStore import DataStore, ReadonlyWriteAttempt, DataStoreStates
 from zhh.analysis.TTreeInterface import FinalStateCounts
@@ -13,7 +14,7 @@ import uproot as ur, h5py, os.path as osp, os, numpy as np
 CROSS_SECTION_TOLERANCE = 0.005
 
 class DataSource:
-    def __init__(self, file:str, name:str, readonly:bool=False):
+    def __init__(self, file:str, name:str, readonly:bool=False, beam_luminosities:dict[str, float]|None=None):
         """Helper class to calculate weights and prepare data for MVA.
 
         NEW: if fname ends with .h5, we assume we can read columnar feature data from
@@ -26,6 +27,10 @@ class DataSource:
             readonly (bool, optional): if True, will try to only use only readonly
                                        data IO. may be slower in repeated runs due
                                        to less agressive caching
+            beam_luminosities (dict, optional): luminosity per colliding pair (ee, eg, ge, gg) of the
+                                       beam spectrum, in any common unit. Required for samples with
+                                       beamstrahlung photons (B), whose cross-section is per luminosity
+                                       of their pair (see hep_workflows.utils.beams, LUMI_RATIO)
         """
 
         self._is_ready = False
@@ -33,6 +38,7 @@ class DataSource:
         self._name = name
         self._h5_file = file
         self._readonly = readonly
+        self._beam_luminosities = beam_luminosities
         
         self._npz_file = f'{osp.splitext(file)[0]}.npz'
         self._meta_file = f'{osp.splitext(file)[0]}.meta.json' # created by cutflow_parse.py
@@ -202,6 +208,7 @@ class DataSource:
         """
 
         from zhh.processes import parse_polarization_code, ProcessCategories
+        from zhh.processes.PolarizationCodes import beam_suffix
 
         if lumi_inv_ab is not None:
             self._lumi_inv_ab = lumi_inv_ab
@@ -252,22 +259,28 @@ class DataSource:
                 cross_sec = cross_secs[0]
                 n_gen = np.sum(mask)
 
+                suffix = beam_suffix(polarization_code)
+
                 lowest, highest = float(np.min(cross_secs)), float(np.max(cross_secs))
                 if highest - lowest > CROSS_SECTION_TOLERANCE * abs(cross_sec):
                     values, counts = np.unique(cross_secs, return_counts=True)
                     order = np.argsort(counts)[::-1][:5]
-                    warnings.warn(f'Process {process_name} with Pol e{"L" if Pem == -1 else "R"}.p{"L" if Pep == -1 else "R"}: '
+                    warnings.warn(f'Process {process_name} with beams {suffix}: '
                                   f'the cross-sections of its events differ by {(highest - lowest) / abs(cross_sec):.2%} (from '
                                   f'{lowest:.6E} to {highest:.6E}), more than {CROSS_SECTION_TOLERANCE:.1%}. Using {cross_sec:.6E} '
                                   'for all events. Most common values (events): ' +
                                   ', '.join(f'{values[i]:.6E} ({counts[i]})' for i in order))
 
-                w_pol = get_w_pol(Pem, Pep)
-                wt = sample_weight(cross_sec, (Pem, Pep), n_gen, self.getIntegratedLuminosity())
+                if 'B' in suffix and self._beam_luminosities is None:
+                    raise Exception(f'Process {process_name} has beamstrahlung photons ({suffix}): the luminosities of the beam spectrum are needed (beam_luminosities)')
+
+                w_pol = get_w_beam(suffix)
+                lumi_ratio = suffix_lumi_ratio(suffix, self._beam_luminosities)
+                wt = sample_weight(cross_sec, suffix, n_gen, self.getIntegratedLuminosity(), lumi_ratio=lumi_ratio)
                 
-                print(f'Process {process_name:12} with Pol e{"L" if Pem == -1 else "R"}.p{"L" if Pep == -1 else "R"}'+
-                      f' has {n_gen:9} events xsec={cross_sec:.3E} wt={wt:.4E} (wt_pol={w_pol:.3E})')
-                procpol = f'{process_name}_{get_pol_key(Pem, Pep)}'
+                print(f'Process {process_name:12} with beams {suffix}'+
+                      f' has {n_gen:9} events xsec={cross_sec:.3E} wt={wt:.4E} (wt_pol={w_pol:.3E}, lumi_ratio={lumi_ratio:.3E})')
+                procpol = f'{process_name}_{suffix}'
                 
                 processes[idx]['process'] = process_name
                 processes[idx]['proc_pol'] = procpol
@@ -322,14 +335,11 @@ class DataSource:
 
     def printProcesses(self):
         for proc in self.getProcesses():
-            process_name = proc['process']
-            Pem = proc['pol_e']
-            Pep = proc['pol_p']
             n_gen = proc['n_events']
             cross_sec = proc['cross_sec']
             wt = proc['weight']
 
-            print(f'Process {process_name:12} with Pol e{"L" if Pem == -1 else "R"}.p{"L" if Pep == -1 else "R"} has'+
+            print(f'Process {proc["proc_pol"]:16} has'+
                   f' {n_gen:9} events xsec={cross_sec:.3E} wt={wt:.3E}')
     
     def getFinalStateCounts(self)->FinalStateCounts:

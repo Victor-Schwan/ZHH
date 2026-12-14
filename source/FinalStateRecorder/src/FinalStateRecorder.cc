@@ -6,6 +6,9 @@
 #include <numeric>
 #include <string>
 #include <ctime>
+#include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <EVENT/LCCollection.h>
 #include <EVENT/MCParticle.h>
 #include <EVENT/ReconstructedParticle.h>
@@ -591,12 +594,30 @@ void FinalStateRecorder::processEvent( EVENT::LCEvent *pLCEvent )
 		m_process_id = pLCEvent->getParameters().getIntVal("ProcessID");
 		m_process_name = process;
 
-		if (m_beam_pol1 == -1 && m_beam_pol2 == -1) m_polarization_code = POLARIZATION_CODES::EL_PL; else
-		if (m_beam_pol1 == -1 && m_beam_pol2 ==  1) m_polarization_code = POLARIZATION_CODES::EL_PR; else
-		if (m_beam_pol1 ==  1 && m_beam_pol2 == -1) m_polarization_code = POLARIZATION_CODES::ER_PL; else
-		if (m_beam_pol1 ==  1 && m_beam_pol2 ==  1) m_polarization_code = POLARIZATION_CODES::ER_PR; else
-		if (m_beam_pol1 ==  0 && m_beam_pol2 ==  0) m_polarization_code = POLARIZATION_CODES::NOPOL; else
-			throw EVENT::Exception("Unsupported beam polarization");
+		// beamstrahlung photons (B) collide as photons (beamPDG 22), EPA photons (W) are radiated by an unpolarized lepton
+		// beam (polarization 0) while the other side is polarized or a photon; WW cannot be told apart from NN, both weigh 1
+		const int beam_pdg[2] = { pLCEvent->getParameters().getIntVal("beamPDG1"), pLCEvent->getParameters().getIntVal("beamPDG2") };
+		const float beam_pol[2] = { m_beam_pol1, m_beam_pol2 };
+		std::string suffix = "";
+
+		for (int i = 0; i < 2; i++) {
+			if (std::abs(beam_pdg[i]) == 22) suffix += 'B'; else
+			if (beam_pol[i] == -1) suffix += 'L'; else
+			if (beam_pol[i] ==  1) suffix += 'R'; else
+			if (beam_pol[i] ==  0) suffix += 'N'; else
+				throw EVENT::Exception("Unsupported beam polarization");
+		}
+		if (suffix != "NN") {
+			for (char &side: suffix) {
+				if (side == 'N') side = 'W';
+			}
+		}
+
+		const auto found = std::find(std::begin(BEAM_SUFFIXES), std::end(BEAM_SUFFIXES), suffix);
+		if (found == std::end(BEAM_SUFFIXES))
+			throw EVENT::Exception("Unsupported beams " + suffix);
+
+		m_polarization_code = std::distance(std::begin(BEAM_SUFFIXES), found);
 
 		if (!m_multiProcess) {
 			// delete all other resolvers if they are not required

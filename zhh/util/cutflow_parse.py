@@ -57,6 +57,7 @@ class CutflowSteeringFileType(TypedDict):
     hypothesis:str
     signal_categories:list[str]
     beam_polarization:tuple[float, float]
+    beam_luminosities:NotRequired[dict[str, float]]
     luminosity:float
     sqrt_s:float|int
     
@@ -252,7 +253,7 @@ def cutflow_process_steering(steer:CutflowSteeringFileType, integrity_check:bool
                                               check_requires_exact_path_match=check_requires_exact_path_match,
                                               use_vds=use_vds, readonly=readonly)
             
-        source = DataSource(ds_path, name, readonly=readonly)
+        source = DataSource(ds_path, name, readonly=readonly, beam_luminosities=steer.get('beam_luminosities'))
 
         # make sure beam polarization fits
         with h5py.File(ds_path, 'r' if readonly else 'a') as hf:

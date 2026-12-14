@@ -31,6 +31,11 @@ struct POLARIZATION_CODES {
 	};
 };
 
+// beam suffix per polarization code, as BEAM_SUFFIXES in zhh/processes/PolarizationCodes.py; from 5 on with an EPA (W)
+// or beamstrahlung (B) photon
+const std::string BEAM_SUFFIXES[] = { "LL", "LR", "RL", "RR", "NN",
+	"LW", "LB", "RW", "RB", "WL", "WR", "BL", "BR", "WW", "WB", "BW", "BB" };
+
 struct ERROR_CODES {
 	enum Values: int {
 		UNINITIALIZED = -1,
